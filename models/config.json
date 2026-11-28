@@ -1,0 +1,25 @@
+{
+  "model_type": "mlp",
+  "use_enhanced": true,
+  "hyperparams": {},
+  "feature_cols": [
+    "yaw",
+    "pitch",
+    "roll",
+    "gaze_x",
+    "gaze_y",
+    "ear",
+    "blink",
+    "look_down",
+    "look_side"
+  ],
+  "smoother_type": "hmm",
+  "window_sec": 3.0,
+  "threshold": 0.55,
+  "away_threshold_sec": 60.0,
+  "cooldown_sec": 60.0,
+  "fps": 5.0,
+  "calibrate": true,
+  "cv_mean_f1": 1.0,
+  "false_alerts_per_hr": 0.0
+}
