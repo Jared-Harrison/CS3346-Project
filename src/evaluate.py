@@ -199,13 +199,16 @@ def compute_oof_predictions(
     calibrate: bool = False,
     calib_sec: float = 10.0,
     hyperparams: Optional[Dict[str, Any]] = None,
+    split_by: str = "person",
 ) -> Dict[str, List[Dict[str, Any]]]:
-    """Fit each LOPO fold once and cache chronological out-of-fold session probabilities."""
-    people = sorted(df["person_id"].astype(str).unique().tolist())
-    if len(people) < 2:
-        raise ValueError(
-            f"LOPO CV requires at least 2 distinct people; found {len(people)} ({people})."
-        )
+    """Fit each CV fold once and cache chronological out-of-fold session probabilities.
+
+    Args:
+        split_by: 'person' for Leave-One-Person-Out CV (official), or 'session'
+            for Leave-One-Session-Out CV when testing single-person multi-session data.
+    """
+    if split_by not in ("person", "session"):
+        raise ValueError("split_by must be 'person' or 'session'")
 
     baseline_model = FacePresenceBaseline()
 
@@ -216,12 +219,26 @@ def compute_oof_predictions(
             cal_parts.append(_apply_unsupervised_session_calibration(sdf_sorted, calib_sec=calib_sec))
         work_df = pd.concat(cal_parts, ignore_index=True)
     else:
-        work_df = df
+        work_df = df.copy()
 
-    oof_by_person: Dict[str, List[Dict[str, Any]]] = {}
-    for held_out in people:
-        train_df = work_df[work_df["person_id"].astype(str) != held_out]
-        test_df = work_df[work_df["person_id"].astype(str) == held_out]
+    if split_by == "person":
+        work_df["_fold_key"] = work_df["person_id"].astype(str)
+    else:
+        work_df["_fold_key"] = (
+            work_df["person_id"].astype(str) + "__" + work_df["session_id"].astype(str)
+        )
+
+    folds = sorted(work_df["_fold_key"].unique().tolist())
+    if len(folds) < 2:
+        raise ValueError(
+            f"CV (split_by='{split_by}') requires at least 2 distinct groups; "
+            f"found {len(folds)} ({folds})."
+        )
+
+    oof_by_fold: Dict[str, List[Dict[str, Any]]] = {}
+    for held_out in folds:
+        train_df = work_df[work_df["_fold_key"] != held_out]
+        test_df = work_df[work_df["_fold_key"] == held_out]
 
         clf = AttentionClassifier(
             model_type=model_type,
@@ -243,9 +260,9 @@ def compute_oof_predictions(
                     "baseline_preds": baseline_model.predict_df(sess_sorted),
                 }
             )
-        oof_by_person[held_out] = sessions_out
+        oof_by_fold[held_out] = sessions_out
 
-    return oof_by_person
+    return oof_by_fold
 
 
 def evaluate_from_oof(
@@ -502,8 +519,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--models",
         nargs="+",
-        default=["logreg", "mlp"],
-        choices=["logreg", "mlp", "threshold"],
+        default=["logreg", "mlp", "xgb"],
+        choices=["logreg", "mlp", "xgb", "threshold"],
         help="Model types to evaluate.",
     )
     parser.add_argument(
@@ -546,6 +563,13 @@ def parse_args() -> argparse.Namespace:
         help="Apply unsupervised per-session neutral posture calibration.",
     )
     parser.add_argument("--calib-sec", type=float, default=10.0)
+    parser.add_argument(
+        "--split-by",
+        type=str,
+        default="person",
+        choices=["person", "session"],
+        help="CV grouping: 'person' for LOPO (official) or 'session' for single-person testing.",
+    )
     parser.add_argument("--log-csv", type=Path, default=Path("logs/experiments.csv"))
     parser.add_argument("--no-log", action="store_true", help="Do not append to experiments.csv.")
     parser.add_argument("--note", type=str, default="", help="Optional note for experiments.csv.")
@@ -578,6 +602,7 @@ def main() -> None:
             use_enhanced=use_enhanced,
             calibrate=args.calibrate,
             calib_sec=args.calib_sec,
+            split_by=args.split_by,
         )
         for smoother_type in args.smoothers:
             for win in windows:

@@ -34,13 +34,14 @@ SESSION_RE = re.compile(r"^(?P<person>person\w+?)_(?P<session>session\w+)$", re.
 
 
 def parse_person_session(stem: str) -> Tuple[str, str]:
-    """Parse (person_id, session_id) from filename stem like person01_session1."""
+    """Parse (person_id, session_id) from stems like person01_session1 or Jared-vid1."""
     m = SESSION_RE.match(stem)
     if m:
         return m.group("person"), m.group("session")
-    parts = stem.split("_", 1)
-    if len(parts) == 2:
-        return parts[0], parts[1]
+    for sep in ("_", "-"):
+        if sep in stem:
+            person, session = stem.split(sep, 1)
+            return person.strip(), session.strip()
     return stem, "session1"
 
 
@@ -78,33 +79,42 @@ def extract_single_video(
     frame_idx = 0
     sample_idx = 0
     next_target_frame = 0
+    next_log_sec = 300
 
     try:
         while True:
+            if frame_idx < next_target_frame:
+                if not cap.grab():
+                    break
+                frame_idx += 1
+                continue
+
             ret, frame = cap.read()
             if not ret:
                 break
 
-            if frame_idx >= next_target_frame:
-                sec = int(frame_idx / source_fps)
-                if sec > max_labeled_sec:
-                    break
-                if sec in label_map:
-                    timestamp_ms = int(round((frame_idx / source_fps) * 1000.0))
-                    feats = extractor.extract(frame, timestamp_ms=timestamp_ms)
-                    rows.append(
-                        {
-                            "person_id": person_id,
-                            "session_id": session_id,
-                            "frame_idx": frame_idx,
-                            "second": sec,
-                            **feats,
-                            "label": label_map[sec],
-                        }
-                    )
-                sample_idx += 1
-                next_target_frame = int(round(sample_idx * source_fps / target_fps))
+            sec = int(frame_idx / source_fps)
+            if sec > max_labeled_sec:
+                break
+            if sec in label_map:
+                timestamp_ms = int(round((frame_idx / source_fps) * 1000.0))
+                feats = extractor.extract(frame, timestamp_ms=timestamp_ms)
+                rows.append(
+                    {
+                        "person_id": person_id,
+                        "session_id": session_id,
+                        "frame_idx": frame_idx,
+                        "second": sec,
+                        **feats,
+                        "label": label_map[sec],
+                    }
+                )
+            if sec >= next_log_sec:
+                print(f"    ... {sec}s / {max_labeled_sec}s ({len(rows)} frames)", flush=True)
+                next_log_sec += 300
 
+            sample_idx += 1
+            next_target_frame = int(round(sample_idx * source_fps / target_fps))
             frame_idx += 1
     finally:
         cap.release()
@@ -170,6 +180,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--fps", type=float, default=5.0, help="Target sampling FPS (default: 5.0)")
     parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-extract sessions even if already present in output CSV.",
+    )
+    parser.add_argument(
         "--delete-raw-after-extract",
         action="store_true",
         help="Delete raw video file after its features are successfully written (privacy cleanup).",
@@ -184,47 +199,63 @@ def main() -> None:
         print("[extract_batch] No matched (video, label CSV) pairs found.")
         return
 
-    existing_df = (
+    combined_df = (
         pd.read_csv(args.output)
         if args.output.exists() and args.output.stat().st_size > 0
         else pd.DataFrame(columns=CSV_COLUMNS)
     )
+    existing_keys = (
+        set(
+            zip(
+                combined_df["person_id"].astype(str),
+                combined_df["session_id"].astype(str),
+            )
+        )
+        if not combined_df.empty
+        else set()
+    )
 
     extracted_dfs: List[pd.DataFrame] = []
-    processed_keys = set()
+    args.output.parent.mkdir(parents=True, exist_ok=True)
 
     with FeatureExtractor(running_mode="VIDEO") as extractor:
         for video_path, label_csv in pairs:
             person_id, session_id = parse_person_session(video_path.stem)
-            print(f"[extract_batch] Extracting {video_path.name} ({person_id}, {session_id})...")
+            if not args.force and args.video is None and (person_id, session_id) in existing_keys:
+                print(
+                    f"[extract_batch] Skipping {video_path.name} ({person_id}, {session_id}) "
+                    "— already in CSV (use --force to re-extract)."
+                )
+                continue
+
+            print(f"[extract_batch] Extracting {video_path.name} ({person_id}, {session_id})...", flush=True)
             df_vid = extract_single_video(video_path, label_csv, extractor, target_fps=args.fps)
-            print(f"  -> {len(df_vid)} frames extracted.")
+            print(f"  -> {len(df_vid)} frames extracted.", flush=True)
             extracted_dfs.append(df_vid)
-            processed_keys.add((person_id, session_id))
 
-    new_df = pd.concat(extracted_dfs, ignore_index=True)
+            # Save incrementally after each video so progress is never lost
+            if not combined_df.empty:
+                keep_mask = ~(
+                    (combined_df["person_id"].astype(str) == person_id)
+                    & (combined_df["session_id"].astype(str) == session_id)
+                )
+                combined_df = pd.concat([combined_df[keep_mask], df_vid], ignore_index=True)
+            else:
+                combined_df = df_vid.copy()
 
-    # Update existing sessions cleanly without duplicating (person_id, session_id)
-    if not existing_df.empty:
-        keep_mask = ~existing_df.apply(
-            lambda r: (str(r["person_id"]), str(r["session_id"])) in processed_keys,
-            axis=1,
-        )
-        combined_df = pd.concat([existing_df[keep_mask], new_df], ignore_index=True)
-    else:
-        combined_df = new_df
+            combined_df = combined_df[CSV_COLUMNS]
+            combined_df.to_csv(args.output, index=False)
+            existing_keys.add((person_id, session_id))
+            print(f"  -> Saved {len(combined_df)} total rows -> {args.output}", flush=True)
 
-    combined_df = combined_df[CSV_COLUMNS]
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    combined_df.to_csv(args.output, index=False)
-    print(f"[extract_batch] Wrote {len(combined_df)} total rows -> {args.output}")
-    print_summary_stats(new_df)
-
-    if args.delete_raw_after_extract:
-        for video_path, _ in pairs:
-            if video_path.exists():
+            if args.delete_raw_after_extract and video_path.exists():
                 video_path.unlink()
                 print(f"[extract_batch] Deleted raw video for privacy: {video_path}")
+
+    if extracted_dfs:
+        print_summary_stats(pd.concat(extracted_dfs, ignore_index=True))
+    elif not combined_df.empty:
+        print_summary_stats(combined_df)
 
 
 if __name__ == "__main__":

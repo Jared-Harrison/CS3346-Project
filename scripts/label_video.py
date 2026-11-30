@@ -37,8 +37,14 @@ def _draw_hud(
     speed: float,
     paused: bool,
     labeled_count: int,
+    max_width: int = 960,
 ):
-    display = frame.copy()
+    h, w = frame.shape[:2]
+    if w > max_width:
+        scale = max_width / float(w)
+        display = cv2.resize(frame, (max_width, int(round(h * scale))), interpolation=cv2.INTER_AREA)
+    else:
+        display = frame.copy()
     h, w = display.shape[:2]
 
     # Top banner: green for attending (0), red for away (1)
@@ -153,6 +159,7 @@ def label_video(
     active_label = 0
     paused = False
     current_frame = None
+    frame_pos = -1
     current_sec = 0.0
     last_recorded_sec = -1
     window_name = f"FocusCam Labeller - {video_path.name}"
@@ -161,11 +168,15 @@ def label_video(
     print(f"[label_video] Labelling {video_path} ({fps:.1f} fps, {total_sec:.1f}s) at {speed:.1f}x")
     print("[label_video] Press SPACE to toggle ATTENDING (0) / AWAY (1). Press Q to save & quit.")
 
+    # Wall-clock anchor so high-res videos play at exact 2x/4x/8x speed by skipping frames via grab()
+    anchor_wall = time.monotonic()
+    anchor_frame = 0
+
     try:
         while True:
-            t0 = time.monotonic()
+            now = time.monotonic()
 
-            if not paused or current_frame is None:
+            if current_frame is None:
                 ret, frame = cap.read()
                 if not ret:
                     print("[label_video] Reached end of video.")
@@ -173,15 +184,39 @@ def label_video(
                 current_frame = frame
                 frame_pos = max(0, int(cap.get(cv2.CAP_PROP_POS_FRAMES)) - 1)
                 current_sec = frame_pos / fps
-                sec_idx = int(current_sec)
+                anchor_wall = now
+                anchor_frame = frame_pos
+                labels_by_sec[int(current_sec)] = active_label
+                last_recorded_sec = int(current_sec)
+            elif not paused:
+                target_frame = anchor_frame + int((now - anchor_wall) * fps * max(0.25, speed))
+                if target_frame > frame_pos:
+                    # Skip intermediate frames quickly without full decode
+                    frames_to_skip = target_frame - frame_pos - 1
+                    eof = False
+                    for _ in range(frames_to_skip):
+                        if not cap.grab():
+                            eof = True
+                            break
+                    if eof:
+                        print("[label_video] Reached end of video.")
+                        break
+                    ret, frame = cap.read()
+                    if not ret:
+                        print("[label_video] Reached end of video.")
+                        break
+                    current_frame = frame
+                    frame_pos = max(0, int(cap.get(cv2.CAP_PROP_POS_FRAMES)) - 1)
+                    current_sec = frame_pos / fps
+                    sec_idx = int(current_sec)
 
-                # Record active label at every 1-second boundary crossed
-                if sec_idx != last_recorded_sec:
-                    if last_recorded_sec >= 0 and sec_idx > last_recorded_sec + 1:
-                        for fill_sec in range(last_recorded_sec + 1, sec_idx):
-                            labels_by_sec[fill_sec] = active_label
-                    labels_by_sec[sec_idx] = active_label
-                    last_recorded_sec = sec_idx
+                    # Record active label at every 1-second boundary crossed
+                    if sec_idx != last_recorded_sec:
+                        if last_recorded_sec >= 0 and sec_idx > last_recorded_sec + 1:
+                            for fill_sec in range(last_recorded_sec + 1, sec_idx):
+                                labels_by_sec[fill_sec] = active_label
+                        labels_by_sec[sec_idx] = active_label
+                        last_recorded_sec = sec_idx
 
             hud = _draw_hud(
                 current_frame,
@@ -197,9 +232,10 @@ def label_video(
             if paused:
                 wait_ms = 30
             else:
-                elapsed_ms = (time.monotonic() - t0) * 1000.0
-                target_ms = 1000.0 / (fps * max(0.25, speed))
-                wait_ms = max(1, int(target_ms - elapsed_ms))
+                next_frame_wall = anchor_wall + (frame_pos + 1 - anchor_frame) / (
+                    fps * max(0.25, speed)
+                )
+                wait_ms = max(1, min(30, int((next_frame_wall - time.monotonic()) * 1000.0)))
 
             key = cv2.waitKey(wait_ms) & 0xFF
             if key in (ord("q"), ord("Q"), 27):  # q or ESC
@@ -215,30 +251,43 @@ def label_video(
                 labels_by_sec[int(current_sec)] = active_label
             elif key in (ord("p"), ord("P")):
                 paused = not paused
+                if not paused:
+                    anchor_wall = time.monotonic()
+                    anchor_frame = frame_pos
             elif key in (ord("a"), ord("A")):  # Rewind 5s
-                target_frame = max(0, int((current_sec - 5.0) * fps))
-                cap.set(cv2.CAP_PROP_POS_FRAMES, target_frame)
-                last_recorded_sec = int(target_frame / fps) - 1
-                if paused:
-                    ret, frame = cap.read()
-                    if ret:
-                        current_frame = frame
-                        current_sec = target_frame / fps
+                target_seek = max(0, int((current_sec - 5.0) * fps))
+                cap.set(cv2.CAP_PROP_POS_FRAMES, target_seek)
+                ret, frame = cap.read()
+                if ret:
+                    current_frame = frame
+                    frame_pos = max(0, int(cap.get(cv2.CAP_PROP_POS_FRAMES)) - 1)
+                    current_sec = frame_pos / fps
+                    last_recorded_sec = int(current_sec)
+                    labels_by_sec[last_recorded_sec] = active_label
+                    anchor_wall = time.monotonic()
+                    anchor_frame = frame_pos
             elif key in (ord("d"), ord("D")):  # Forward 5s
-                target_frame = min(
+                target_seek = min(
                     max(0, total_frames - 1), int((current_sec + 5.0) * fps)
                 )
-                cap.set(cv2.CAP_PROP_POS_FRAMES, target_frame)
-                last_recorded_sec = int(target_frame / fps) - 1
-                if paused:
-                    ret, frame = cap.read()
-                    if ret:
-                        current_frame = frame
-                        current_sec = target_frame / fps
+                cap.set(cv2.CAP_PROP_POS_FRAMES, target_seek)
+                ret, frame = cap.read()
+                if ret:
+                    current_frame = frame
+                    frame_pos = max(0, int(cap.get(cv2.CAP_PROP_POS_FRAMES)) - 1)
+                    current_sec = frame_pos / fps
+                    last_recorded_sec = int(current_sec)
+                    labels_by_sec[last_recorded_sec] = active_label
+                    anchor_wall = time.monotonic()
+                    anchor_frame = frame_pos
             elif key in (ord("+"), ord("=")):
                 speed = min(8.0, round(speed + 0.5, 2))
+                anchor_wall = time.monotonic()
+                anchor_frame = frame_pos
             elif key in (ord("-"), ord("_")):
                 speed = max(0.5, round(speed - 0.5, 2))
+                anchor_wall = time.monotonic()
+                anchor_frame = frame_pos
     finally:
         cap.release()
         cv2.destroyAllWindows()

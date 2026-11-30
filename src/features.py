@@ -31,7 +31,7 @@ DEFAULT_MODEL_PATH = Path("models") / "face_landmarker.task"
 CORE_FEATURE_COLS = ["yaw", "pitch", "roll", "gaze_x", "gaze_y"]
 EXTRA_FEATURE_COLS = ["ear", "blink", "look_down", "look_side"]
 ENHANCED_FEATURE_COLS = CORE_FEATURE_COLS + EXTRA_FEATURE_COLS
-CALIBRATABLE_COLS = ["yaw", "pitch", "roll", "gaze_x", "gaze_y"]
+CALIBRATABLE_COLS = list(CORE_FEATURE_COLS)
 
 CSV_COLUMNS = [
     "person_id",
@@ -240,9 +240,10 @@ def _extract_blendshape_features(blendshapes: Optional[Sequence]) -> tuple[float
 class NeutralCalibrator:
     """Optional lightweight neutral posture baseline (3-5s calibration).
 
-    Computes median neutral values for (yaw, pitch, roll, gaze_x, gaze_y) and
-    re-centers future frames so neutral screen posture maps to:
-        yaw=0, pitch=0, roll=0, gaze_x=0.5, gaze_y=0.5
+    Computes median neutral values for the 5 geometric pose/gaze features
+    (yaw, pitch, roll, gaze_x, gaze_y) and re-centers future frames to
+    (0, 0, 0, 0.5, 0.5). Leaving EAR and blendshapes unshifted avoids
+    injecting startup blink/settle noise into already-normalized eye cues.
     """
 
     TARGET_NEUTRAL = {

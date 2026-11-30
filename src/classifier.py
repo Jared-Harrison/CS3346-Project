@@ -182,7 +182,7 @@ class AttentionClassifier:
         self.pipeline_: Any = None
         self.feature_cols_: List[str] = []
 
-    def _build_pipeline(self, n_samples: int) -> Any:
+    def _build_pipeline(self, n_samples: int, scale_pos_weight: float = 1.0) -> Any:
         if self.model_type == "threshold":
             return FixedThresholdClassifier(**self.hyperparams)
 
@@ -205,9 +205,31 @@ class AttentionClassifier:
             }
             params.update(self.hyperparams)
             estimator = MLPClassifier(**params)
+        elif self.model_type == "xgb":
+            try:
+                from xgboost import XGBClassifier
+            except ImportError as exc:
+                raise ImportError(
+                    "xgboost is not installed. Run `pip install xgboost` to use model_type='xgb'."
+                ) from exc
+            params = {
+                "n_estimators": 150,
+                "max_depth": 3,
+                "learning_rate": 0.05,
+                "subsample": 0.8,
+                "colsample_bytree": 0.8,
+                "reg_lambda": 5.0,
+                "min_child_weight": 10,
+                "scale_pos_weight": float(scale_pos_weight),
+                "eval_metric": "logloss",
+                "n_jobs": -1,
+                "random_state": self.random_state,
+            }
+            params.update(self.hyperparams)
+            estimator = XGBClassifier(**params)
         else:
             raise ValueError(
-                f"Unknown model_type '{self.model_type}'. Choose 'logreg', 'mlp', or 'threshold'."
+                f"Unknown model_type '{self.model_type}'. Choose 'logreg', 'mlp', 'xgb', or 'threshold'."
             )
 
         return Pipeline(
@@ -237,7 +259,10 @@ class AttentionClassifier:
             for c in (CORE_FEATURE_COLS + EXTRA_FEATURE_COLS)
             if c in present_df.columns
         ]
-        self.pipeline_ = self._build_pipeline(len(present_df))
+        n_pos = int(np.sum(y == 1))
+        n_neg = int(np.sum(y == 0))
+        scale_pos_weight = float(n_neg / max(n_pos, 1))
+        self.pipeline_ = self._build_pipeline(len(present_df), scale_pos_weight=scale_pos_weight)
         self.pipeline_.fit(present_df[self.feature_cols_], y)
         return self
 
