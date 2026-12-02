@@ -12,11 +12,14 @@ from typing import List, Optional
 from .config import DEFAULT_CONFIG_PATH, Config
 
 SUBCOMMANDS = ("run", "replay", "test-notify", "config")
+TEST_AWAY_THRESHOLD_SECONDS = 10.0
 
 
 def _add_config_overrides(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("settings (override the config file for this run)")
-    g.add_argument("--detector", help="alias (face_presence, simulated) or module:ClassName")
+    g.add_argument(
+        "--detector", help="alias (model, face_presence, simulated) or module:ClassName"
+    )
     g.add_argument("--camera", type=int, dest="camera_index")
     g.add_argument("--fps", type=float)
     g.add_argument("--work", type=float, dest="work_minutes", metavar="MIN")
@@ -71,6 +74,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = sub.add_parser("run", parents=[common], help="start FocusCam (default)")
     run.add_argument("--headless", action="store_true", help="no window; status in the terminal")
+    run.add_argument(
+        "-test",
+        "--test",
+        action="store_true",
+        dest="test_mode",
+        help=f"test startup: alert after {TEST_AWAY_THRESHOLD_SECONDS:g}s away instead of the "
+        "configured threshold (not saved to the config file)",
+    )
     _add_config_overrides(run)
 
     rp = sub.add_parser("replay", parents=[common], help="run alert logic over a predictions CSV")
@@ -123,7 +134,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_test_notify(cfg)
     if args.command == "replay":
         return cmd_replay(cfg, args.csv, args.json)
-    return cmd_run(cfg, args.config, args.headless)
+    if args.test_mode:
+        # Applied after resolve_config so --save-config never persists it.
+        cfg.away_threshold_seconds = TEST_AWAY_THRESHOLD_SECONDS
+        print(f"TEST MODE: away alert after {TEST_AWAY_THRESHOLD_SECONDS:g}s")
+    return cmd_run(cfg, args.config, args.headless, test_mode=args.test_mode)
 
 
 # --- commands ---------------------------------------------------------------
@@ -191,6 +206,10 @@ def _build_runtime(cfg: Config, console_notify: bool):
     from .session_log import SessionLog
 
     detector = load_detector(cfg.detector)
+    if getattr(detector, "self_smoothing", False):
+        # The trained model already applies its tuned temporal smoother, so the
+        # app uses its labels directly instead of smoothing twice.
+        cfg.smoothing_window_seconds = 0.0
     worker = DetectionWorker(
         detector,
         camera_index=cfg.camera_index,
@@ -204,10 +223,19 @@ def _build_runtime(cfg: Config, console_notify: bool):
     return engine, worker
 
 
-def cmd_run(cfg: Config, config_path: Optional[Path], headless: bool) -> int:
+def cmd_run(
+    cfg: Config, config_path: Optional[Path], headless: bool, test_mode: bool = False
+) -> int:
     try:
         engine, worker = _build_runtime(cfg, console_notify=headless)
-    except (ImportError, AttributeError, ValueError, TypeError, RuntimeError) as exc:
+    except (
+        ImportError,
+        AttributeError,
+        ValueError,
+        TypeError,
+        RuntimeError,
+        FileNotFoundError,
+    ) as exc:
         print(f"Could not load detector '{cfg.detector}': {exc}", file=sys.stderr)
         return 1
     worker.start()
@@ -218,7 +246,7 @@ def cmd_run(cfg: Config, config_path: Optional[Path], headless: bool) -> int:
     except ImportError as exc:  # e.g. Python built without Tk
         print(f"GUI unavailable ({exc}); falling back to --headless", file=sys.stderr)
         return _run_headless(engine, worker)
-    run_gui(engine, worker, cfg, config_path)
+    run_gui(engine, worker, cfg, config_path, test_mode=test_mode)
     return 0
 
 

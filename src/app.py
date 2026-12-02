@@ -415,7 +415,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--model", type=Path, default=Path("models/attention_clf.joblib"))
     parser.add_argument("--config", type=Path, default=Path("models/config.json"))
     parser.add_argument("--fallback-threshold", action="store_true", help="Use FixedThresholdClassifier.")
-    parser.add_argument("--camera", type=int, default=0, help="OpenCV webcam device index.")
+    parser.add_argument(
+        "--camera",
+        type=int,
+        default=int(os.environ.get("FOCUSCAM_CAMERA", "2")),
+        help="OpenCV webcam device index (or set FOCUSCAM_CAMERA env var). Default 2 = FaceTime HD "
+        "camera on this Mac; index order shifts if OBS/phone cameras are connected or removed.",
+    )
     parser.add_argument("--fps", type=float, default=None, help="Override sampling FPS (default: 5.0).")
     parser.add_argument("--work-min", type=float, default=25.0, help="Pomodoro work duration (minutes).")
     parser.add_argument("--break-min", type=float, default=5.0, help="Pomodoro break duration (minutes).")
@@ -433,7 +439,12 @@ def parse_args() -> argparse.Namespace:
         default=os.environ.get("FOCUSCAM_NTFY_TOPIC"),
         help="Optional ntfy.sh topic name (or set FOCUSCAM_NTFY_TOPIC env var).",
     )
-    parser.add_argument("--preview", action="store_true", help="Show live in-RAM debug overlay window.")
+    parser.add_argument(
+        "--preview",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Show the live in-RAM overlay window (on by default; disable with --no-preview).",
+    )
     parser.add_argument("--test-alert", action="store_true", help="Send a test alert and exit.")
     return parser.parse_args()
 

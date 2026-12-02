@@ -68,6 +68,7 @@ class FocusCamApp:
         worker: DetectionWorker,
         config: Config,
         config_path: Optional[Path],
+        test_mode: bool = False,
     ) -> None:
         self.root = root
         self.engine = engine
@@ -76,13 +77,31 @@ class FocusCamApp:
         self.config_path = config_path
         self._closing = False
 
-        root.title("FocusCam")
+        root.title("FocusCam - TEST MODE" if test_mode else "FocusCam")
         root.resizable(False, False)
         root.protocol("WM_DELETE_WINDOW", self.quit)
         root.bind("<space>", lambda _e: self.toggle())
 
         outer = tk.Frame(root, padx=20, pady=16)
         outer.pack()
+
+        if test_mode:
+            tk.Label(
+                outer,
+                text=f"TEST MODE - alert after {engine.monitor.threshold_seconds:g} s away",
+                bg="#f0ad4e",
+                fg="black",
+                font=("Helvetica", 11, "bold"),
+                padx=8,
+                pady=3,
+            ).pack(fill="x", pady=(0, 8))
+
+        self._camera_view: Optional[CameraView] = None
+        if callable(getattr(worker.detector, "latest_preview", None)):
+            try:
+                self._camera_view = CameraView(outer, worker.detector)
+            except ImportError:  # Pillow missing: run without the camera view
+                self._camera_view = None
 
         self.phase_var = tk.StringVar()
         self.phase_label = tk.Label(outer, textvariable=self.phase_var, font=("Helvetica", 16, "bold"))
@@ -252,6 +271,18 @@ class FocusCamApp:
             f"Blocks done: {s.completed_work_blocks}   Alerts: {s.total_alerts}   Focused: {focus}"
         )
 
+        if self._camera_view is not None:
+            if s.camera_error and s.detection_active:
+                self._camera_view.show_message(f"Camera problem:\n{s.camera_error}")
+            elif s.detection_active:
+                self._camera_view.show_live()
+            elif s.phase.is_break:
+                self._camera_view.show_message("Camera off - on break")
+            elif s.phase == Phase.IDLE:
+                self._camera_view.show_message("Camera starts with the focus block")
+            else:
+                self._camera_view.show_message("Camera off - paused")
+
     # --- settings -----------------------------------------------------------
     def open_settings(self) -> None:
         SettingsDialog(self.root, self.config, self._apply_settings)
@@ -265,6 +296,58 @@ class FocusCamApp:
         if restart:
             msg += "\nDetector/camera changes take effect after restarting FocusCam."
         messagebox.showinfo("Settings", msg, parent=self.root)
+
+
+class CameraView:
+    """Live camera panel fed from the detector's in-RAM annotated preview."""
+
+    WIDTH, HEIGHT = 360, 203
+
+    def __init__(self, parent: tk.Widget, detector: Any) -> None:
+        from PIL import Image, ImageTk  # optional dependency (Pillow)
+
+        self._Image = Image
+        self._ImageTk = ImageTk
+        self._detector = detector
+        self._blank = ImageTk.PhotoImage(Image.new("RGB", (self.WIDTH, self.HEIGHT), "#22262b"))
+        self._photo: Any = None
+        self._last_frame: Any = None
+        self._message: Optional[str] = None
+        self.label = tk.Label(
+            parent,
+            image=self._blank,
+            compound="center",
+            fg="#d0d4d9",
+            font=("Helvetica", 13),
+            bd=0,
+        )
+        self.label.pack(pady=(0, 10))
+
+    def show_live(self) -> None:
+        frame = self._detector.latest_preview()
+        if frame is None:
+            self._set_message("Starting camera...")
+            return
+        if frame is self._last_frame:
+            return  # no new frame since the last poll
+        self._last_frame = frame
+        self._message = None
+        self._photo = self._ImageTk.PhotoImage(self._Image.fromarray(frame))
+        self.label.configure(image=self._photo, text="")
+
+    def show_message(self, text: str) -> None:
+        # Drop the last frame so a stale image never shows when detection resumes.
+        clear = getattr(self._detector, "clear_preview", None)
+        if callable(clear):
+            clear()
+        self._last_frame = None
+        self._photo = None
+        self._set_message(text)
+
+    def _set_message(self, text: str) -> None:
+        if text != self._message:
+            self._message = text
+            self.label.configure(image=self._blank, text=text)
 
 
 class SettingsDialog:
@@ -337,8 +420,12 @@ class SettingsDialog:
 
 
 def run_gui(
-    engine: FocusEngine, worker: DetectionWorker, config: Config, config_path: Optional[Path]
+    engine: FocusEngine,
+    worker: DetectionWorker,
+    config: Config,
+    config_path: Optional[Path],
+    test_mode: bool = False,
 ) -> None:
     root = tk.Tk()
-    FocusCamApp(root, engine, worker, config, config_path)
+    FocusCamApp(root, engine, worker, config, config_path, test_mode=test_mode)
     root.mainloop()
