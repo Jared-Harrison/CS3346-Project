@@ -17,8 +17,8 @@ matplotlib==3.11.2
 mediapipe==1.2.3
 narwhals==2.29.0
 numpy==2.4.6
-opencv-contrib-python==5.1.0.95
-opencv-python==5.1.0.95
+opencv-contrib-python==5.0.0.93
+opencv-python==5.0.0.93
 packaging==26.4
 pandas==3.1.1
 pillow==13.0.0

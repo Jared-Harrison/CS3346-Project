@@ -318,7 +318,15 @@ def test_replay_cli_json(tmp_path, capsys):
     rc = cli.main(["replay", str(p), "--json", "--config", str(tmp_path / "none.json")])
     assert rc == 0
     out = json.loads(capsys.readouterr().out)
-    assert out[0]["alerts"] == 1  # realert default 120 s -> not reached in 2 min
+    assert out[0]["alerts"] == 1  # 2nd alert would be at 60 + 60 = 120 s; rows end at 119 s
+
+
+def test_default_realert_every_60s_while_still_away(tmp_path):
+    p = tmp_path / "s.csv"
+    write_csv(p, ["away"] * 181)  # t = 0..180 s, continuously away
+    res = replay(load_csv(p), Config())
+    assert Config().realert_interval_seconds == 60
+    assert res.alert_times == [60, 120, 180]
 
 
 def test_replay_cli_bad_file(tmp_path, capsys):

@@ -5,11 +5,11 @@ import json
 import logging
 import sys
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
-from .config import DEFAULT_CONFIG_PATH, Config
+from .config import DEFAULT_CONFIG_PATH, Config, generate_ntfy_topic
 
 SUBCOMMANDS = ("run", "replay", "test-notify", "config")
 TEST_AWAY_THRESHOLD_SECONDS = 10.0
@@ -130,15 +130,40 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"# {args.config or DEFAULT_CONFIG_PATH}")
         print(json.dumps(asdict(cfg), indent=2))
         return 0
+    if args.command in ("run", "test-notify"):
+        ensure_phone_topic(cfg, args.config)
     if args.command == "test-notify":
         return cmd_test_notify(cfg)
     if args.command == "replay":
         return cmd_replay(cfg, args.csv, args.json)
+    # Runtime-only overrides: applied to the running engine, never written to
+    # the config file (not by --save-config, not by the Settings dialog).
+    overrides: Dict[str, Any] = {}
     if args.test_mode:
-        # Applied after resolve_config so --save-config never persists it.
-        cfg.away_threshold_seconds = TEST_AWAY_THRESHOLD_SECONDS
+        overrides["away_threshold_seconds"] = TEST_AWAY_THRESHOLD_SECONDS
         print(f"TEST MODE: away alert after {TEST_AWAY_THRESHOLD_SECONDS:g}s")
-    return cmd_run(cfg, args.config, args.headless, test_mode=args.test_mode)
+    return cmd_run(cfg, args.config, args.headless, overrides, test_mode=args.test_mode)
+
+
+def ensure_phone_topic(cfg: Config, config_path: Optional[Path]) -> None:
+    """Give phone notifications a topic, creating and saving one on first run.
+
+    Only the topic is written to the config file, so one-off command-line
+    overrides (e.g. -test) are never persisted.
+    """
+    if not cfg.phone_notifications:
+        print("Phone notifications: off (enable in Settings)")
+        return
+    if not cfg.ntfy_topic.strip():
+        stored = Config.load(config_path)
+        if not stored.ntfy_topic.strip():
+            stored.ntfy_topic = generate_ntfy_topic()
+            stored.save(config_path)
+        cfg.ntfy_topic = stored.ntfy_topic
+    print(
+        "Phone notifications: install the ntfy app and subscribe to topic "
+        f"'{cfg.ntfy_topic.strip()}' ({cfg.ntfy_subscribe_url})"
+    )
 
 
 # --- commands ---------------------------------------------------------------
@@ -198,7 +223,9 @@ def cmd_replay(cfg: Config, paths: List[Path], as_json: bool) -> int:
     return 0
 
 
-def _build_runtime(cfg: Config, console_notify: bool):
+def _build_runtime(cfg: Config, console_notify: bool, overrides: Dict[str, Any]):
+    """Build engine + worker. ``overrides`` is updated in place with any
+    runtime-only settings the detector needs; ``cfg`` itself is not modified."""
     from .attention import load_detector
     from .camera import DetectionWorker
     from .engine import FocusEngine
@@ -209,7 +236,8 @@ def _build_runtime(cfg: Config, console_notify: bool):
     if getattr(detector, "self_smoothing", False):
         # The trained model already applies its tuned temporal smoother, so the
         # app uses its labels directly instead of smoothing twice.
-        cfg.smoothing_window_seconds = 0.0
+        overrides["smoothing_window_seconds"] = 0.0
+    cfg = replace(cfg, **overrides)
     worker = DetectionWorker(
         detector,
         camera_index=cfg.camera_index,
@@ -224,10 +252,15 @@ def _build_runtime(cfg: Config, console_notify: bool):
 
 
 def cmd_run(
-    cfg: Config, config_path: Optional[Path], headless: bool, test_mode: bool = False
+    cfg: Config,
+    config_path: Optional[Path],
+    headless: bool,
+    overrides: Optional[Dict[str, Any]] = None,
+    test_mode: bool = False,
 ) -> int:
+    overrides = dict(overrides or {})
     try:
-        engine, worker = _build_runtime(cfg, console_notify=headless)
+        engine, worker = _build_runtime(cfg, console_notify=headless, overrides=overrides)
     except (
         ImportError,
         AttributeError,
@@ -246,7 +279,7 @@ def cmd_run(
     except ImportError as exc:  # e.g. Python built without Tk
         print(f"GUI unavailable ({exc}); falling back to --headless", file=sys.stderr)
         return _run_headless(engine, worker)
-    run_gui(engine, worker, cfg, config_path, test_mode=test_mode)
+    run_gui(engine, worker, cfg, config_path, test_mode=test_mode, overrides=overrides)
     return 0
 
 

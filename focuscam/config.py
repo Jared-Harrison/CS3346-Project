@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
@@ -11,6 +12,12 @@ log = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_DIR = Path.home() / ".focuscam"
 DEFAULT_CONFIG_PATH = DEFAULT_CONFIG_DIR / "config.json"
+
+
+def generate_ntfy_topic() -> str:
+    """Random, hard-to-guess ntfy topic (public-server topics are readable by
+    anyone who knows the name)."""
+    return "focuscam-" + secrets.token_hex(8)
 
 
 @dataclass
@@ -45,12 +52,15 @@ class Config:
     # --- Alerts -------------------------------------------------------------
     away_threshold_seconds: float = 60.0
     # Repeat the alert every N seconds while the user stays away (0 = once).
-    realert_interval_seconds: float = 120.0
+    realert_interval_seconds: float = 60.0
     notify_phase_changes: bool = True
     notify_welcome_back: bool = False
     desktop_notifications: bool = True
     sound: bool = True
-    # ntfy push notifications (phone). Empty topic disables.
+    # ntfy push notifications to your phone (install the ntfy app and
+    # subscribe to ntfy_topic). When enabled and the topic is blank, a private
+    # random topic is generated on first run and saved to the config file.
+    phone_notifications: bool = True
     ntfy_server: str = "https://ntfy.sh"
     ntfy_topic: str = ""
 
@@ -108,6 +118,10 @@ class Config:
         cfg = cls(**{k: v for k, v in data.items() if k in known})
         cfg.validate()
         return cfg
+
+    @property
+    def ntfy_subscribe_url(self) -> str:
+        return f"{self.ntfy_server.rstrip('/')}/{self.ntfy_topic.strip()}"
 
     def save(self, path: Path | None = None) -> Path:
         path = path or DEFAULT_CONFIG_PATH
