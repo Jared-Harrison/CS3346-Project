@@ -1,3 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+# Never commit recordings or session data (biometric data; see proposal section 4)
+*.mp4
+*.avi
+*.mov
+data/raw/
 # Virtual environments
 .venv/
 venv/
