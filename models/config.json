@@ -1,0 +1,25 @@
+{
+  "model_type": "logreg",
+  "use_enhanced": true,
+  "hyperparams": {},
+  "feature_cols": [
+    "yaw",
+    "pitch",
+    "roll",
+    "gaze_x",
+    "gaze_y",
+    "ear",
+    "blink",
+    "look_down",
+    "look_side"
+  ],
+  "smoother_type": "moving_window",
+  "window_sec": 10.0,
+  "threshold": 0.7,
+  "away_threshold_sec": 60.0,
+  "cooldown_sec": 60.0,
+  "fps": 5.0,
+  "calibrate": true,
+  "cv_mean_f1": 0.6514,
+  "false_alerts_per_hr": 0.751
+}

@@ -8,3 +8,28 @@ __pycache__/
 *.avi
 *.mov
 data/raw/
+# Virtual environments
+.venv/
+venv/
+
+# Raw training videos (privacy-first: never commit)
+data/raw_videos/*
+!data/raw_videos/.gitkeep
+*.mp4
+*.avi
+*.mov
+
+# Media / misc assets
+*.png
+*.jpg
+*.jpeg
+*.mp3
+*.wav
+
+# Auto-downloaded MediaPipe model bundle (~3.7 MB)
+models/face_landmarker.task
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
