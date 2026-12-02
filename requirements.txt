@@ -1,0 +1,11 @@
+# App side (Python 3.10+; proposal targets 3.11)
+opencv-python==4.11.0.86   # 4.x: OpenCV 5 dropped the Haar cascade used by the baseline
+numpy==2.2.6
+plyer==2.1.0; sys_platform == "win32"   # Windows desktop notifications (PowerShell fallback otherwise)
+
+# Tests
+pytest==8.3.5
+
+# Attention model (added by the model team), e.g.:
+# mediapipe==...
+# scikit-learn==...
