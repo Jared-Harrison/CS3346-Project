@@ -28,9 +28,12 @@ class Config:
 
     # --- Detection ----------------------------------------------------------
     # Dotted path "package.module:ClassName" of the attention detector, or one
-    # of the built-in aliases: "face_presence" (baseline), "simulated".
-    detector: str = "face_presence"
-    camera_index: int = 0
+    # of the built-in aliases: "model" (trained classifier in src/, default),
+    # "face_presence" (baseline), "simulated" (manual checkbox, no camera).
+    detector: str = "model"
+    # OpenCV device index. 2 = FaceTime HD camera on the dev Mac (0 is the OBS
+    # virtual camera there); the order shifts when cameras are added/removed.
+    camera_index: int = 2
     fps: float = 5.0
     # Moving-window vote smoothing. Set smoothing_window_seconds to 0 to use
     # the detector's labels directly (e.g. if the model does its own HMM).

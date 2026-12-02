@@ -98,6 +98,7 @@ class SimulatedDetector:
 
 
 ALIASES = {
+    "model": "focuscam.model_detector:TrainedModelDetector",
     "face_presence": "focuscam.attention:FacePresenceDetector",
     "baseline": "focuscam.attention:FacePresenceDetector",
     "simulated": "focuscam.attention:SimulatedDetector",
