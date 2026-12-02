@@ -157,7 +157,7 @@ def build_notifier(cfg: Config, console: bool = False) -> CompositeNotifier:
     notifiers: List[Notifier] = []
     if cfg.desktop_notifications:
         notifiers.append(DesktopNotifier(sound=cfg.sound))
-    if cfg.ntfy_topic.strip():
+    if cfg.phone_notifications and cfg.ntfy_topic.strip():
         notifiers.append(NtfyNotifier(cfg.ntfy_server, cfg.ntfy_topic.strip()))
     if console:
         notifiers.append(ConsoleNotifier())

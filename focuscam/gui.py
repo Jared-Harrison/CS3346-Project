@@ -12,7 +12,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from .attention import SimulatedDetector
 from .away_monitor import MonitorEvent, MonitorEventKind
 from .camera import DetectionWorker
-from .config import Config
+from .config import Config, generate_ntfy_topic
 from .engine import EngineSnapshot, FocusEngine
 from .notifier import build_notifier
 from .pomodoro import Phase
@@ -53,6 +53,7 @@ SETTINGS_FIELDS: Tuple[Tuple[str, str, type], ...] = (
     ("Notification sound", "sound", bool),
     ("Notify on phase changes", "notify_phase_changes", bool),
     ("Notify when back after an alert", "notify_welcome_back", bool),
+    ("Phone notifications (ntfy app)", "phone_notifications", bool),
     ("ntfy server", "ntfy_server", str),
     ("ntfy topic (blank = off)", "ntfy_topic", str),
     ("Detector (restart needed)", "detector", str),
@@ -69,11 +70,15 @@ class FocusCamApp:
         config: Config,
         config_path: Optional[Path],
         test_mode: bool = False,
+        overrides: Optional[Dict[str, Any]] = None,
     ) -> None:
         self.root = root
         self.engine = engine
         self.worker = worker
+        # self.config is the persisted config (what Settings shows and saves);
+        # overrides are runtime-only (e.g. -test) and re-applied on every save.
         self.config = config
+        self.overrides: Dict[str, Any] = dict(overrides or {})
         self.config_path = config_path
         self._closing = False
 
@@ -159,6 +164,12 @@ class FocusCamApp:
                 variable=self.sim_var,
                 command=lambda: setattr(worker.detector, "away", self.sim_var.get()),
             ).pack(pady=(10, 0))
+
+        self.phone_var = tk.StringVar()
+        tk.Label(outer, textvariable=self.phone_var, fg="#555", font=("Helvetica", 11)).pack(
+            pady=(10, 0)
+        )
+        self._update_phone_label()
 
         tk.Label(
             outer,
@@ -287,10 +298,21 @@ class FocusCamApp:
     def open_settings(self) -> None:
         SettingsDialog(self.root, self.config, self._apply_settings)
 
+    def _update_phone_label(self) -> None:
+        cfg = self.config
+        if cfg.phone_notifications and cfg.ntfy_topic.strip():
+            text = f"Phone alerts: subscribe to '{cfg.ntfy_topic.strip()}' in the ntfy app"
+        else:
+            text = "Phone alerts: off (turn on in Settings)"
+        self.phone_var.set(text)
+
     def _apply_settings(self, cfg: Config) -> None:
         restart = (cfg.detector, cfg.camera_index) != (self.config.detector, self.config.camera_index)
+        if cfg.phone_notifications and not cfg.ntfy_topic.strip():
+            cfg = replace(cfg, ntfy_topic=generate_ntfy_topic())
         self.config = cfg
-        self.engine.apply_config(cfg, build_notifier(cfg))
+        self._update_phone_label()
+        self.engine.apply_config(replace(cfg, **self.overrides), build_notifier(cfg))
         path = cfg.save(self.config_path)
         msg = f"Saved to {path}."
         if restart:
@@ -425,7 +447,10 @@ def run_gui(
     config: Config,
     config_path: Optional[Path],
     test_mode: bool = False,
+    overrides: Optional[Dict[str, Any]] = None,
 ) -> None:
     root = tk.Tk()
-    FocusCamApp(root, engine, worker, config, config_path, test_mode=test_mode)
+    FocusCamApp(
+        root, engine, worker, config, config_path, test_mode=test_mode, overrides=overrides
+    )
     root.mainloop()

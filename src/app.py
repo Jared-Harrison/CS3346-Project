@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import threading
 import time
@@ -410,6 +411,20 @@ def run_pomodoro_app(args: argparse.Namespace) -> None:
             print("\n[FocusCam] Stopped by user (Ctrl+C). Webcam released.")
 
 
+def _saved_ntfy_topic() -> Optional[str]:
+    """Phone-alert topic saved by the FocusCam app, so both entry points notify
+    the same phone. None if phone notifications are off or no topic exists."""
+    path = Path.home() / ".focuscam" / "config.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not data.get("phone_notifications", True):
+        return None
+    topic = str(data.get("ntfy_topic", "")).strip()
+    return topic or None
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="FocusCam live Pomodoro attention monitor.")
     parser.add_argument("--model", type=Path, default=Path("models/attention_clf.joblib"))
@@ -436,8 +451,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--ntfy-topic",
         type=str,
-        default=os.environ.get("FOCUSCAM_NTFY_TOPIC"),
-        help="Optional ntfy.sh topic name (or set FOCUSCAM_NTFY_TOPIC env var).",
+        default=os.environ.get("FOCUSCAM_NTFY_TOPIC") or _saved_ntfy_topic(),
+        help="ntfy.sh topic for phone alerts (default: FOCUSCAM_NTFY_TOPIC env var, else the "
+        "topic saved by the FocusCam app in ~/.focuscam/config.json).",
     )
     parser.add_argument(
         "--preview",
