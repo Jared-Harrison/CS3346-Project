@@ -297,6 +297,28 @@ class NeutralCalibrator:
         return cls(offsets=data)
 
 
+def reflect_feature_dict(feat: Dict[str, float]) -> Dict[str, float]:
+    """Return a horizontally mirrored copy of a single-frame feature dict.
+
+    Matches the exact left-right camera reflection conventions of this module:
+      - yaw -> -yaw
+      - roll -> -roll
+      - gaze_x -> 1.0 - gaze_x
+      - look_side -> -look_side
+    Vertical/symmetric features (pitch, gaze_y, ear, blink, look_down) and
+    face_present/label fields are preserved unchanged.
+    """
+    out = dict(feat)
+    if int(out.get("face_present", 0)) != 1:
+        return out
+    for col in ("yaw", "roll", "look_side"):
+        if col in out and not math.isnan(float(out[col])):
+            out[col] = -float(out[col])
+    if "gaze_x" in out and not math.isnan(float(out["gaze_x"])):
+        out["gaze_x"] = 1.0 - float(out["gaze_x"])
+    return out
+
+
 class FeatureExtractor:
     """MediaPipe FaceLandmarker wrapper producing head-pose, gaze, and EAR features."""
 

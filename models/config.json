@@ -1,6 +1,7 @@
 {
   "model_type": "logreg",
   "use_enhanced": true,
+  "mirror_augment": true,
   "hyperparams": {},
   "feature_cols": [
     "yaw",
@@ -20,6 +21,6 @@
   "cooldown_sec": 60.0,
   "fps": 5.0,
   "calibrate": true,
-  "cv_mean_f1": 0.5746,
+  "cv_mean_f1": 0.5894,
   "false_alerts_per_hr": 0.611
 }

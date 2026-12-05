@@ -200,6 +200,7 @@ def compute_oof_predictions(
     calib_sec: float = 10.0,
     hyperparams: Optional[Dict[str, Any]] = None,
     split_by: str = "person",
+    mirror_augment: bool = True,
 ) -> Dict[str, List[Dict[str, Any]]]:
     """Fit each CV fold once and cache chronological out-of-fold session probabilities.
 
@@ -244,6 +245,7 @@ def compute_oof_predictions(
             model_type=model_type,
             use_enhanced=use_enhanced,
             hyperparams=hyperparams,
+            mirror_augment=mirror_augment,
         )
         clf.fit(train_df)
 
@@ -276,6 +278,7 @@ def evaluate_from_oof(
     fps: float = 5.0,
     use_enhanced: bool = True,
     calibrate: bool = False,
+    mirror_augment: bool = False,
 ) -> Dict[str, Any]:
     """Score one (smoother, window, threshold) config on cached out-of-fold probabilities."""
     fold_base_f1: List[float] = []
@@ -342,6 +345,7 @@ def evaluate_from_oof(
         "away_threshold_sec": away_threshold_sec,
         "use_enhanced": use_enhanced,
         "calibrate": calibrate,
+        "mirror_augment": mirror_augment,
         "num_folds": len(oof_by_person),
         "baseline_mean_f1": float(np.mean(fold_base_f1)),
         "baseline_std_f1": float(np.std(fold_base_f1)),
@@ -373,6 +377,7 @@ def run_lopo_experiment(
     calibrate: bool = False,
     calib_sec: float = 10.0,
     hyperparams: Optional[Dict[str, Any]] = None,
+    mirror_augment: bool = True,
 ) -> Dict[str, Any]:
     """Convenience single-config LOPO evaluation."""
     oof = compute_oof_predictions(
@@ -382,6 +387,7 @@ def run_lopo_experiment(
         calibrate=calibrate,
         calib_sec=calib_sec,
         hyperparams=hyperparams,
+        mirror_augment=mirror_augment,
     )
     return evaluate_from_oof(
         oof_by_person=oof,
@@ -394,6 +400,7 @@ def run_lopo_experiment(
         fps=fps,
         use_enhanced=use_enhanced,
         calibrate=calibrate,
+        mirror_augment=mirror_augment,
     )
 
 
@@ -413,6 +420,7 @@ def append_experiment_log(
             "tau": result["threshold"],
             "enhanced": result["use_enhanced"],
             "calibrated": result["calibrate"],
+            "mirrored": result.get("mirror_augment", False),
         },
         separators=(",", ":"),
     )
@@ -488,9 +496,11 @@ def freeze_model(
     else:
         train_df = df
 
+    mirror_augment = bool(best_cfg.get("mirror_augment", False))
     clf = AttentionClassifier(
         model_type=best_cfg["model_type"],
         use_enhanced=best_cfg["use_enhanced"],
+        mirror_augment=mirror_augment,
     )
     clf.fit(train_df)
     config = {
@@ -501,6 +511,7 @@ def freeze_model(
         "cooldown_sec": cooldown_sec,
         "fps": fps,
         "calibrate": best_cfg["calibrate"],
+        "mirror_augment": mirror_augment,
         "cv_mean_f1": round(best_cfg["cv_mean_f1"], 4),
         "false_alerts_per_hr": round(best_cfg["false_alerts_per_hr"], 3),
     }
@@ -564,6 +575,12 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--calib-sec", type=float, default=10.0)
     parser.add_argument(
+        "--mirror-augment",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Augment training folds with horizontally reflected left/right poses (default: enabled).",
+    )
+    parser.add_argument(
         "--split-by",
         type=str,
         default="person",
@@ -603,6 +620,7 @@ def main() -> None:
             calibrate=args.calibrate,
             calib_sec=args.calib_sec,
             split_by=args.split_by,
+            mirror_augment=args.mirror_augment,
         )
         for smoother_type in args.smoothers:
             for win in windows:
@@ -618,6 +636,7 @@ def main() -> None:
                         fps=args.fps,
                         use_enhanced=use_enhanced,
                         calibrate=args.calibrate,
+                        mirror_augment=args.mirror_augment,
                     )
                     results.append(res)
                     if not args.no_log:

@@ -27,6 +27,43 @@ from sklearn.preprocessing import StandardScaler
 from src.features import CORE_FEATURE_COLS, EXTRA_FEATURE_COLS
 
 
+def reflect_features_horizontal(df: pd.DataFrame) -> pd.DataFrame:
+    """Return a horizontally mirrored copy of facial feature rows.
+
+    Applies exact left-right image reflection under ``src.features`` conventions:
+      - yaw -> -yaw
+      - roll -> -roll
+      - gaze_x -> 1.0 - gaze_x
+      - look_side -> -look_side
+    Vertical/symmetric cues (pitch, gaze_y, ear, blink, look_down) and labels
+    are unchanged. Only rows with ``face_present == 1`` (or all rows if
+    ``face_present`` is absent) are transformed.
+    """
+    mirrored = df.copy()
+    if "face_present" in mirrored.columns:
+        mask = mirrored["face_present"].to_numpy(dtype=int) == 1
+    else:
+        mask = np.ones(len(mirrored), dtype=bool)
+    if not np.any(mask):
+        return mirrored
+
+    for col in ("yaw", "roll", "look_side"):
+        if col in mirrored.columns:
+            vals = mirrored[col].to_numpy(dtype=np.float64, copy=True)
+            vals[mask] = -vals[mask]
+            mirrored[col] = vals
+    if "gaze_x" in mirrored.columns:
+        vals = mirrored["gaze_x"].to_numpy(dtype=np.float64, copy=True)
+        vals[mask] = 1.0 - vals[mask]
+        mirrored["gaze_x"] = vals
+    return mirrored
+
+
+def augment_horizontal_reflection(df: pd.DataFrame) -> pd.DataFrame:
+    """Concatenate training rows with their exact horizontal left-right mirror."""
+    return pd.concat([df, reflect_features_horizontal(df)], ignore_index=True)
+
+
 class AttentionFeatureBuilder(BaseEstimator, TransformerMixin):
     """Transforms raw facial pose & gaze columns into model-ready features.
 
@@ -174,11 +211,13 @@ class AttentionClassifier:
         use_enhanced: bool = True,
         hyperparams: Optional[Dict[str, Any]] = None,
         random_state: int = 42,
+        mirror_augment: bool = False,
     ) -> None:
         self.model_type = model_type.lower()
         self.use_enhanced = use_enhanced
         self.hyperparams = dict(hyperparams or {})
         self.random_state = random_state
+        self.mirror_augment = bool(mirror_augment)
         self.pipeline_: Any = None
         self.feature_cols_: List[str] = []
 
@@ -242,10 +281,13 @@ class AttentionClassifier:
         )
 
     def fit(self, df: pd.DataFrame, label_col: str = "label") -> "AttentionClassifier":
-        """Train on rows where face_present == 1."""
+        """Train on rows where face_present == 1 (optionally with horizontal reflection)."""
         present_df = df[df["face_present"] == 1].copy()
         if present_df.empty:
             raise ValueError("No rows with face_present == 1 available for training.")
+
+        if self.mirror_augment and self.model_type != "threshold":
+            present_df = augment_horizontal_reflection(present_df)
 
         y = present_df[label_col].to_numpy(dtype=int)
         if self.model_type != "threshold" and len(np.unique(y)) < 2:
@@ -305,6 +347,7 @@ class AttentionClassifier:
         payload = {
             "model_type": self.model_type,
             "use_enhanced": self.use_enhanced,
+            "mirror_augment": self.mirror_augment,
             "hyperparams": self.hyperparams,
             "feature_cols": self.feature_cols_,
         }
