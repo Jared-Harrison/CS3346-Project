@@ -8,10 +8,10 @@ __pycache__/
 *.avi
 *.mov
 data/raw/
-# Virtual environments
-.venv/
-.venv312/
-venv/
+# Virtual environments (any .venv*, venv*, env/ variant, incl. backups)
+.venv*/
+venv*/
+env/
 
 # Raw training videos (privacy-first: never commit)
 data/raw_videos/*
